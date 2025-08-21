@@ -10,6 +10,24 @@
 (define-constant ERR_ALREADY_EXISTS (err u103))
 (define-constant ERR_INSUFFICIENT_BALANCE (err u104))
 
+;; Input validation constants
+(define-constant MAX_STRING_LENGTH u256)
+(define-constant MAX_UINT_VALUE u340282366920938463463374607431768211455)
+(define-constant MIN_POSITIVE_VALUE u1)
+
+;; Predefined safe values for storage
+(define-constant ACTIVE_STATUS "active")
+(define-constant PENDING_STATUS "pending")
+(define-constant INACTIVE_STATUS "inactive")
+(define-constant MAINT_STATUS "maint")
+(define-constant ERROR_STATUS "error")
+(define-constant BASE_STAT_TYPE "base-stat")
+(define-constant CELL_TOWER_TYPE "cell-tower")
+(define-constant ACCESS_PT_TYPE "access-pt")
+(define-constant RELAY_TYPE "relay")
+(define-constant GATEWAY_TYPE "gateway")
+(define-constant OTHER_TYPE "other")
+
 ;; Data Variables
 (define-data-var contract-active bool true)
 (define-data-var total-nodes uint u0)
@@ -92,6 +110,55 @@
 ;; Authorization for data reporters
 (define-map authorized-reporters principal bool)
 
+;; Private helper functions for input validation
+
+;; Simple validation functions that only check bounds
+(define-private (is-valid-string-length (str-len uint) (max-len uint))
+  (and (> str-len u0) (<= str-len max-len))
+)
+
+(define-private (is-valid-percentage (value uint))
+  (and (>= value u0) (<= value u100))
+)
+
+(define-private (is-valid-uint-range (value uint) (min-val uint) (max-val uint))
+  (and (>= value min-val) (<= value max-val))
+)
+
+(define-private (is-valid-node-type-string (input (string-ascii 20)))
+  (or 
+    (is-eq input "base-station")
+    (is-eq input "cell-tower")
+    (is-eq input "access-point")
+    (is-eq input "relay")
+    (is-eq input "gateway")
+    (is-eq input "other")
+  )
+)
+
+(define-private (is-valid-status-string (input (string-ascii 10)))
+  (or 
+    (is-eq input "active")
+    (is-eq input "inactive")
+    (is-eq input "maintenance")
+    (is-eq input "error")
+  )
+)
+
+(define-private (get-safe-node-type (input (string-ascii 20)))
+  (if (is-eq input "base-station") BASE_STAT_TYPE
+    (if (is-eq input "cell-tower") CELL_TOWER_TYPE
+      (if (is-eq input "access-point") ACCESS_PT_TYPE
+        (if (is-eq input "relay") RELAY_TYPE
+          (if (is-eq input "gateway") GATEWAY_TYPE OTHER_TYPE)))))
+)
+
+(define-private (get-safe-status (input (string-ascii 10)))
+  (if (is-eq input "active") ACTIVE_STATUS
+    (if (is-eq input "inactive") INACTIVE_STATUS
+      (if (is-eq input "maintenance") MAINT_STATUS ERROR_STATUS)))
+)
+
 ;; Public Functions
 
 ;; Initialize contract (can only be called once by owner)
@@ -116,16 +183,17 @@
     )
     (asserts! (var-get contract-active) ERR_UNAUTHORIZED)
     (asserts! (is-none node-exists) ERR_ALREADY_EXISTS)
-    (asserts! (> (len node-id) u0) ERR_INVALID_DATA)
-    (asserts! (> (len location) u0) ERR_INVALID_DATA)
+    (asserts! (is-valid-string-length (len node-id) u64) ERR_INVALID_DATA)
+    (asserts! (is-valid-string-length (len location) u100) ERR_INVALID_DATA)
+    (asserts! (is-valid-node-type-string node-type) ERR_INVALID_DATA)
     
     (map-set network-nodes
       { node-id: node-id }
       {
         operator: tx-sender,
         location: location,
-        node-type: node-type,
-        status: "active",
+        node-type: (get-safe-node-type node-type),
+        status: ACTIVE_STATUS,
         registration-height: current-height,
         last-update: current-height
       }
@@ -146,12 +214,13 @@
     )
     (asserts! (var-get contract-active) ERR_UNAUTHORIZED)
     (asserts! (is-eq tx-sender (get operator node-data)) ERR_UNAUTHORIZED)
-    (asserts! (> (len new-status) u0) ERR_INVALID_DATA)
+    (asserts! (is-valid-string-length (len node-id) u64) ERR_INVALID_DATA)
+    (asserts! (is-valid-status-string new-status) ERR_INVALID_DATA)
     
     (map-set network-nodes
       { node-id: node-id }
       (merge node-data { 
-        status: new-status,
+        status: (get-safe-status new-status),
         last-update: current-height
       })
     )
@@ -176,9 +245,12 @@
     (asserts! (var-get contract-active) ERR_UNAUTHORIZED)
     (asserts! (default-to false (map-get? authorized-reporters tx-sender)) ERR_UNAUTHORIZED)
     (asserts! (is-some node-exists) ERR_NOT_FOUND)
-    (asserts! (<= signal-strength u100) ERR_INVALID_DATA)
-    (asserts! (<= packet-loss u100) ERR_INVALID_DATA)
-    (asserts! (<= uptime-percentage u100) ERR_INVALID_DATA)
+    (asserts! (is-valid-string-length (len node-id) u64) ERR_INVALID_DATA)
+    (asserts! (is-valid-percentage signal-strength) ERR_INVALID_DATA)
+    (asserts! (is-valid-uint-range data-throughput u0 MAX_UINT_VALUE) ERR_INVALID_DATA)
+    (asserts! (is-valid-uint-range latency u0 MAX_UINT_VALUE) ERR_INVALID_DATA)
+    (asserts! (is-valid-percentage packet-loss) ERR_INVALID_DATA)
+    (asserts! (is-valid-percentage uptime-percentage) ERR_INVALID_DATA)
     
     (map-set performance-metrics
       { metric-id: metric-id }
@@ -215,9 +287,12 @@
     (asserts! (var-get contract-active) ERR_UNAUTHORIZED)
     (asserts! (default-to false (map-get? authorized-reporters tx-sender)) ERR_UNAUTHORIZED)
     (asserts! (is-some node-exists) ERR_NOT_FOUND)
-    (asserts! (<= availability u100) ERR_INVALID_DATA)
-    (asserts! (<= reliability u100) ERR_INVALID_DATA)
-    (asserts! (<= customer-satisfaction u100) ERR_INVALID_DATA)
+    (asserts! (is-valid-string-length (len node-id) u64) ERR_INVALID_DATA)
+    (asserts! (is-valid-string-length (len service-type) u30) ERR_INVALID_DATA)
+    (asserts! (is-valid-percentage availability) ERR_INVALID_DATA)
+    (asserts! (is-valid-percentage reliability) ERR_INVALID_DATA)
+    (asserts! (is-valid-uint-range response-time u0 MAX_UINT_VALUE) ERR_INVALID_DATA)
+    (asserts! (is-valid-percentage customer-satisfaction) ERR_INVALID_DATA)
     
     (map-set qos-data
       { qos-id: qos-id }
@@ -252,8 +327,12 @@
     )
     (asserts! (var-get contract-active) ERR_UNAUTHORIZED)
     (asserts! (is-eq tx-sender (get operator node-data)) ERR_UNAUTHORIZED)
-    (asserts! (> service-period u0) ERR_INVALID_DATA)
-    (asserts! (> total-cost u0) ERR_INVALID_DATA)
+    (asserts! (not (is-eq customer CONTRACT_OWNER)) ERR_INVALID_DATA)
+    (asserts! (is-valid-string-length (len node-id) u64) ERR_INVALID_DATA)
+    (asserts! (is-valid-uint-range service-period MIN_POSITIVE_VALUE MAX_UINT_VALUE) ERR_INVALID_DATA)
+    (asserts! (is-valid-uint-range data-consumed u0 MAX_UINT_VALUE) ERR_INVALID_DATA)
+    (asserts! (is-valid-uint-range call-duration u0 MAX_UINT_VALUE) ERR_INVALID_DATA)
+    (asserts! (is-valid-uint-range total-cost MIN_POSITIVE_VALUE MAX_UINT_VALUE) ERR_INVALID_DATA)
     
     (map-set billing-records
       { billing-id: billing-id }
@@ -264,7 +343,7 @@
         data-consumed: data-consumed,
         call-duration: call-duration,
         total-cost: total-cost,
-        payment-status: "pending",
+        payment-status: PENDING_STATUS,
         timestamp: current-height
       }
     )
@@ -287,8 +366,13 @@
     )
     (asserts! (var-get contract-active) ERR_UNAUTHORIZED)
     (asserts! (default-to false (map-get? authorized-reporters tx-sender)) ERR_UNAUTHORIZED)
-    (asserts! (> period u0) ERR_INVALID_DATA)
-    (asserts! (<= network-utilization u100) ERR_INVALID_DATA)
+    (asserts! (is-valid-uint-range period MIN_POSITIVE_VALUE MAX_UINT_VALUE) ERR_INVALID_DATA)
+    (asserts! (is-valid-uint-range total-traffic u0 MAX_UINT_VALUE) ERR_INVALID_DATA)
+    (asserts! (is-valid-uint-range average-latency u0 MAX_UINT_VALUE) ERR_INVALID_DATA)
+    (asserts! (is-valid-percentage network-utilization) ERR_INVALID_DATA)
+    (asserts! (is-valid-uint-range revenue u0 MAX_UINT_VALUE) ERR_INVALID_DATA)
+    (asserts! (is-valid-uint-range active-subscribers u0 MAX_UINT_VALUE) ERR_INVALID_DATA)
+    (asserts! (is-valid-uint-range incidents u0 MAX_UINT_VALUE) ERR_INVALID_DATA)
     
     (map-set network-summary
       { period: period }
@@ -311,6 +395,7 @@
   (begin
     (asserts! (is-eq tx-sender CONTRACT_OWNER) ERR_UNAUTHORIZED)
     (asserts! (var-get contract-active) ERR_UNAUTHORIZED)
+    (asserts! (not (is-eq reporter CONTRACT_OWNER)) ERR_INVALID_DATA)
     (map-set authorized-reporters reporter true)
     (ok true)
   )
@@ -321,6 +406,7 @@
   (begin
     (asserts! (is-eq tx-sender CONTRACT_OWNER) ERR_UNAUTHORIZED)
     (asserts! (var-get contract-active) ERR_UNAUTHORIZED)
+    (asserts! (not (is-eq reporter CONTRACT_OWNER)) ERR_INVALID_DATA)
     (map-delete authorized-reporters reporter)
     (ok true)
   )
